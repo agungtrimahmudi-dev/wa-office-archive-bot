@@ -141,6 +141,13 @@ permission for that group. That grant does not extend to Drive writes.
 
 Requires Node.js 22.13 or newer.
 
+`@whiskeysockets/baileys` pulls `libsignal` from a git tarball rather than the
+registry, so `npm install` needs remote package fetching enabled:
+
+```sh
+npm install --allow-remote=all     # only if your npm config blocks remote packages
+```
+
 ```sh
 npm install
 npm test                                     # unit and integration suite
