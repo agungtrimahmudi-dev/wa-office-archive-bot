@@ -1,0 +1,143 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdirSync,mkdtempSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import { Core } from '../src/core.js';
+const rows = [{id:'HK',keyword:'.HK',name:'Harian',folderId:'f1',active:true},{id:'SHP',keyword:'.SHP',name:'Harga',folderId:'f2',active:true}];
+function fixture(t) {
+ mkdirSync('test/.scratch',{recursive:true});
+ const dir=mkdtempSync('test/.scratch/core-');
+ let core;
+ const open=()=>core=new Core(join(dir,'state.sqlite'),{groups:['g','other'],allowedFolders:['f1','f2']});
+ t.after(()=>{core?.close();rmSync(dir,{recursive:true,force:true});});
+ return {open, get core(){return core;}};
+}
+const image=(id,sender='a',extra={})=>({id,group:'g',sender,type:'image',caption:'.HK 1.1',mime:'image/jpeg',sourceAt:1,...extra});
+test('single tidak merge, album terverifikasi dipisah sender dan parent, replay dedup',t=>{
+ const f=fixture(t),c=f.open();c.configure(rows);
+ for(const e of [image('s1'),image('s2'),image('a1','a',{album:{id:'A',verified:true,expected:2}}),image('a2','a',{album:{id:'A',verified:true,expected:2}}),image('b1','a',{album:{id:'B',verified:true,expected:1}}),image('c1','b',{album:{id:'A',verified:true,expected:1}})]) c.ingest(e);
+ assert.equal(c.batches().length,5);
+ const album=c.batches().find(b=>b.albumId==='A'&&b.sender==='a');
+ assert.equal(album.media.length,2);assert.equal(album.status,'READY');
+ assert.equal(c.ingest(image('s1')).duplicate,true);
+ assert.equal(c.ingest(image('outside','a',{group:'no'})).ignored,true);
+ assert.equal(c.batches().length,5);
+ c.ingest(image('amb','a',{album:{id:'X',verified:false}}));
+ assert.equal(c.batches().find(b=>b.media.some(m=>m.id==='amb')).reason,'AMBIGUOUS_GROUPING');
+ c.ingest(image('incomplete','a',{album:{id:'I',verified:true,expected:2}}));
+ assert.equal(c.batches().find(b=>b.albumId==='I').reason,'INCOMPLETE_ALBUM');
+ c.close();f.open();assert.equal(f.core.batches().length,7);
+});
+const reply=(id,target,extra={})=>({id,group:'g',sender:'a',type:'text',text:'.SHP zoom',quoted:{id:target,group:'g',sender:'a'},...extra});
+test('reply out-of-order persisten, quoted tepat, isolasi actor/group, konflik review',t=>{
+ const f=fixture(t);let c=f.open();c.configure(rows);
+ c.ingest(reply('r','late'));assert.equal(c.instructions()[0].status,'UNRESOLVED_REPLY');
+ c.close();c=f.open();
+ c.ingest(image('late','a',{caption:'',album:{id:'AL',verified:true,expected:2}}));
+ c.ingest(image('sibling','a',{caption:'',album:{id:'AL',verified:true,expected:2}}));
+ let b=c.batches()[0];assert.equal(b.status,'READY');assert.equal(b.snapshot.id,'SHP');assert.equal(b.description,'zoom');
+ assert.equal(c.ingest(reply('r','late')).duplicate,true);
+ c.ingest(image('single','a',{caption:''}));
+ c.ingest({id:'plain',group:'g',sender:'a',type:'text',text:'.HK'});
+ assert.equal(c.batches()[1].reason,'NO_CODE');
+ c.ingest(reply('evil','single',{sender:'b'}));
+ assert.equal(c.instructions().find(i=>i.id==='evil').status,'UNAUTHORIZED_INSTRUCTION');
+ assert.equal(c.batches()[1].reason,'NO_CODE');
+ c.ingest(reply('wrong-group','single',{group:'other'}));
+ assert.equal(c.instructions().find(i=>i.id==='wrong-group').status,'UNAUTHORIZED_INSTRUCTION');
+ c.ingest(reply('valid','single',{text:'.HK first'}));
+ c.ingest(reply('conflict','single',{text:'.SHP first'}));
+ assert.equal(c.batches()[1].reason,'CAPTION_CONFLICT');
+ c.ingest(image('desc','a',{caption:'.HK one'}));c.ingest(reply('desc-reply','desc',{text:'.HK two'}));
+ assert.equal(c.batches()[2].reason,'DESCRIPTION_CONFLICT');
+});
+test('jobs tahan restart, default deny, snapshot beku dan complete hanya seluruh remote',t=>{
+ const f=fixture(t);let c=f.open();c.configure(rows);
+ const id=c.ingest(image('job')).batchId;
+ assert.equal(c.enqueue(id).reason,'WRITE_NOT_APPROVED');assert.equal(c.jobs().length,0);
+ const grant={actor:'operator',reference:'local-test-approval',groups:['g'],folders:['f1'],operations:['ARCHIVE']};
+ c.approve(grant);assert.equal(c.enqueue(id).accepted,true);assert.equal(c.enqueue(id).duplicate,true);
+ c.configure(rows.map(r=>({...r,folderId:'f2'})));
+ assert.equal(c.jobs()[0].snapshot.folderId,'f1');
+ c.close();c=f.open();assert.equal(c.claimJob().reason,'WRITE_NOT_APPROVED');
+ c.approve(grant);const job=c.claimJob();assert.equal(job.status,'IN_FLIGHT');
+ c.close();c=f.open();assert.equal(c.jobs()[0].status,'RECONCILE_REQUIRED');
+ c.approve(grant);assert.equal(c.claimJob().reason,'RECONCILE_REQUIRED');
+ assert.throws(()=>c.confirmJob(job.id,{folderId:'remote-folder',files:[]}),/all media/);
+ c.confirmJob(job.id,{folderId:'remote-folder',files:[{sourceKey:c.key(image('job')),fileId:'remote-file'}]});
+ assert.equal(c.batches()[0].status,'COMPLETED');
+ c.ingest(reply('too-late','job',{text:'.SHP change'}));assert.equal(c.batches()[0].snapshot.folderId,'f1');
+ assert.equal(c.jobs().length,1);
+});
+test('outbox unik persisten, explicit due dan transport outcome ambigu perlu rekonsiliasi',t=>{
+ const f=fixture(t);let c=f.open();c.configure(rows);const id=c.ingest(image('missing','a',{caption:''})).batchId;
+ assert.throws(()=>c.scheduleNotification(id,{}),/dueAt/);
+ c.scheduleNotification(id,{dueAt:100,text:'Balas dengan kode'});c.scheduleNotification(id,{dueAt:100,text:'Balas dengan kode'});
+ assert.equal(c.outbox().length,1);assert.equal(c.claimNotification(101).reason,'WRITE_NOT_APPROVED');
+ const grant={actor:'operator',reference:'test',groups:['g'],folders:[],operations:['WA_SEND']};
+ c.approve(grant);assert.equal(c.claimNotification(99),null);const item=c.claimNotification(100);
+ c.close();c=f.open();c.approve(grant);assert.equal(c.outbox()[0].status,'RECONCILE_REQUIRED');assert.equal(c.claimNotification(200),null);
+ c.confirmNotification(item.id,'wa-confirmed');assert.equal(c.outbox()[0].status,'SENT');
+});
+test('parent out-of-order melengkapi count; metadata ambigu dan late media membekukan job',t=>{
+ const f=fixture(t),c=f.open();c.configure(rows);
+ c.ingest(image('child','a',{album:{id:'P',verified:true}}));
+ assert.equal(c.batches()[0].reason,'INCOMPLETE_ALBUM');
+ c.ingest({id:'P',group:'g',sender:'a',type:'album',verified:true,expected:1});
+ assert.equal(c.batches()[0].status,'READY');
+ c.approve({actor:'o',reference:'test',groups:['g'],folders:['f1'],operations:['ARCHIVE']});c.enqueue(c.batches()[0].id);
+ c.ingest(image('late-extra','a',{album:{id:'P',verified:true,expected:2}}));
+ assert.equal(c.batches()[0].reason,'AMBIGUOUS_GROUPING');assert.equal(c.claimJob().reason,'AMBIGUOUS_GROUPING');
+ assert.throws(()=>c.ingest(image('bad','a',{album:{verified:true,expected:1}})),/album/);
+ assert.throws(()=>c.ingest(reply('', 'child')),/source/);
+ assert.throws(()=>c.ingest(reply('bad-target','child',{quoted:{id:'child'}})),/quoted/);
+});
+test('config baru memulihkan batch tertahan; batch queued tetap snapshot; tujuan akses hanya offline',t=>{
+ const f=fixture(t),c=f.open();const id=c.ingest(image('before-config')).batchId;
+ assert.equal(c.batches()[0].reason,'CONFIG_INVALID');c.configure(rows);
+ assert.equal(c.batches()[0].status,'READY');
+ c.ingest({id:'parent-first',group:'g',sender:'a',type:'album',verified:true,expected:1});
+ c.ingest(image('after-parent','a',{album:{id:'parent-first',verified:true}}));
+ assert.equal(c.batches().find(b=>b.albumId==='parent-first').status,'READY');
+ c.approve({actor:'o',reference:'test',groups:['g'],folders:['f1'],operations:['ARCHIVE']});c.enqueue(id);const j=c.claimJob();
+ c.configure(rows.map(r=>({...r,active:false})));
+ assert.equal(c.batches().find(b=>b.id===id).snapshot.active,true);
+ c.confirmJob(j.id,{folderId:'remote',files:[{sourceKey:c.key(image('before-config')),fileId:'file'}]});
+ assert.equal(c.batches().find(b=>b.id===id).status,'COMPLETED');
+});
+test('retry hanya setelah bukti tidak ada remote dan batas eksplisit; konflik tak bisa complete',t=>{
+ const f=fixture(t),c=f.open();c.configure(rows);const id=c.ingest(image('retry')).batchId;
+ c.approve({actor:'o',reference:'test',groups:['g'],folders:['f1'],operations:['ARCHIVE']});c.enqueue(id);const job=c.claimJob();
+ c.failJob(job.id,'DRIVE_UPLOAD_ERROR');assert.equal(c.jobs()[0].status,'RECONCILE_REQUIRED');
+ assert.throws(()=>c.retryJob(job.id,{}),/explicit/);
+ c.retryJob(job.id,{remoteAbsent:true,maxAttempts:2,notBefore:100});
+ assert.equal(c.claimJob(99),null);assert.equal(c.claimJob(100).attempts,2);
+ c.failJob(job.id,'DRIVE_UPLOAD_ERROR');
+ assert.equal(c.retryJob(job.id,{remoteAbsent:true,maxAttempts:2,notBefore:200}).status,'FAILED_FINAL');
+ const aid=c.ingest(image('protected','a',{album:{id:'locked',verified:true,expected:1}})).batchId;c.enqueue(aid);const aj=c.claimJob(200);
+ c.ingest(image('extra','a',{album:{id:'locked',verified:true,expected:1}}));
+ assert.throws(()=>c.confirmJob(aj.id,{folderId:'folder',files:[{sourceKey:c.key(image('protected')),fileId:'file'}]}),/review/);
+});
+test('reply ke parent bukan foto tetap unresolved; parent replay tak membuka batch terkunci',t=>{
+ const f=fixture(t),c=f.open();c.configure(rows);
+ c.ingest({id:'P0',group:'g',sender:'a',type:'album',verified:true,expected:1});
+ c.ingest(reply('parent-reply','P0'));
+ assert.equal(c.instructions()[0].status,'UNRESOLVED_REPLY');
+ const id=c.ingest(image('p0child','a',{album:{id:'P0',verified:true}})).batchId;
+ c.approve({actor:'o',reference:'test',groups:['g'],folders:['f1'],operations:['ARCHIVE']});c.enqueue(id);
+ c.ingest({id:'P0',group:'g',sender:'a',type:'album',verified:true,expected:1});
+ assert.equal(c.batches()[0].status,'QUEUED');
+});
+test('snapshot utuh divalidasi, cache last-known-good bertahan reopen',t=>{
+ const f=fixture(t);let c=f.open();
+ assert.equal(c.configuration(),null);
+ assert.equal(c.configure(rows).accepted,true);
+ const hash=c.configuration().hash;
+ for(const bad of [[],[...rows,{...rows[0]}],[{...rows[0],keyword:'HK'}],[{...rows[0],active:'yes'}],[{...rows[0],folderId:'outside'}],[{...rows[0],id:''}]]) {
+  assert.equal(c.configure(bad).accepted,false);
+  assert.equal(c.configuration().hash,hash);
+ }
+ c.close();c=f.open();
+ assert.deepEqual(c.configuration().categories,rows);
+ assert.ok(c.audit().some(e=>e.reason==='CONFIG_INVALID'));
+});

@@ -1,0 +1,113 @@
+PANDUAN PENGUJIAN BOT ARSIP DOKUMENTASI WHATSAPP -> GOOGLE DRIVE
+Grup Target: Arsip Dokumentasi Kantor
+========================================================================
+
+1. CARA KERJA SINGKAT
+- Bot memantau pesan baru di grup "Arsip Dokumentasi Kantor".
+- Setiap foto tunggal atau album foto (2-10 foto) yang memiliki kode kategori
+  aktif akan diunduh, diverifikasi, lalu diunggah ke folder Google Drive
+  sesuai kategorinya.
+- Struktur folder Drive: <KATEGORI>/<Bulan (Januari-Desember)>/<Nama Akun WA>/
+- Nama file di Drive  : <YYYY-MM-DD>_<keterangan_caption>_001.jpg (atau <KATEGORI>_<YYYY-MM-DD>_<id>_001.jpg jika tanpa keterangan)
+- Setelah berhasil masuk Drive, bot memberi reaction ✅ dan balasan
+  konfirmasi pada foto tersebut.
+
+
+2. KODE KATEGORI AKTIF
+Kode wajib ditulis di AWAL caption atau balasan, diawali titik (.), dan
+tidak peka huruf besar/kecil (misal .shp atau .SHP sama-sama diterima).
+Setelah kode boleh diikuti keterangan bebas, contoh:
+  .SHP pengawasan lapangan kecamatan wolio
+
+Daftar kode bawaan yang aktif:
+- .HK
+- .VHTS
+- .SHPB
+- .SHP
+- .HPB
+
+Catatan penulisan yang DITOLAK:
+- Tanpa titik di depan (misal: "SHP kegiatan" -> tidak dikenali)
+- Menempel dengan angka/huruf lain (misal: ".HK1" -> tidak dikenali)
+- Teks biasa di grup tanpa me-reply foto (diabaikan bot)
+
+
+3. SKENARIO PENGUJIAN (DARI AWAL SAMPAI AKHIR)
+
+[Uji 1] Foto tunggal berkode
+- Langkah : Kirim 1 foto dengan caption: .SHP uji foto tunggal
+- Harapan : Bot membuat 1 folder di folder Drive SHP berisi 1 file, lalu
+            memberi reaction ✅ dan reply:
+            "Berhasil diarsipkan: 1 foto · SHP."
+
+[Uji 2] Album berkode (multi-foto)
+- Langkah : Kirim 1 album berisi 2 sampai 10 foto sekaligus dengan caption
+            pada salah satu foto: .HK uji album
+- Harapan : Semua foto di album masuk ke 1 folder yang sama di folder Drive
+            HK dengan nama urut _001, _002, dst., lalu bot memberi reaction
+            ✅ dan reply:
+            "Berhasil diarsipkan: <jumlah> foto · HK."
+
+[Uji 3] Pengirim yang sama mengirim lagi berurutan
+- Langkah : Dari nomor yang sama, kirim lagi foto atau album kedua dengan
+            kode yang sama (misal .HK uji kedua).
+- Harapan : Tidak digabung dan tidak menimpa kiriman pertama. Bot tetap
+            membuat folder Drive terpisah untuk kiriman kedua.
+
+[Uji 4] Foto tanpa kode -> pengingat 5 menit -> lengkapi lewat reply
+- Langkah :
+  a. Kirim 1 foto atau album TANPA caption kode.
+  b. Tunggu 5 menit (dihitung dari jam foto dikirim).
+  c. Setelah pengingat bot muncul, PENGIRIM FOTO ASLI me-reply langsung
+     ke FOTO ASLINYA (bukan me-reply pesan teks bot) dengan kode, contoh:
+     .SHP susulan
+- Harapan :
+  - Setelah 5 menit, bot mengirim 1x pengingat mengutip foto tersebut:
+    "Foto ini belum memiliki kode dokumentasi. Balas foto ini dengan kode
+     kategori, contoh .SHP judul dokumentasi."
+  - Jika pengirim asli membalas sebelum 5 menit, pengingat dibatalkan dan
+    foto langsung diarsip.
+  - Setelah balasan kode diterima, foto diarsip ke Drive lalu bot memberi
+    reaction ✅ dan reply konfirmasi.
+
+[Uji 5] Kasus penolakan / pengamanan (opsional)
+- Kirim pesan teks ".SHP susulan" tanpa me-reply foto -> diabaikan bot.
+- Orang lain (bukan pengirim foto) me-reply foto orang lain dengan kode ->
+  ditolak (saat ini hanya pengirim asli yang dapat melengkapi kode).
+- Kirim 1 album dengan 2 kode berbeda di dalamnya (misal foto 1 ".HK",
+  foto 2 ".SHP") -> ditahan karena konflik, tidak diarsip ke Drive.
+
+[Uji 6] Tambah kategori baru secara dinamis dari Google Sheets (opsional)
+- Syarat folder di Google Drive:
+  1. Buat folder baru secara manual di Google Drive.
+  2. Folder wajib berada langsung di dalam folder root arsip kantor
+     ("Arsip Dokumentasi Kantor"), bukan di luar root dan bukan di dalam
+     subfolder lain.
+  3. Akun Google bot memiliki izin tulis ke folder tersebut.
+- Syarat baris baru di Google Sheets (tab "Kategori"):
+  1. ID Kategori     : unik (misal kat_006), tidak kosong.
+  2. Keyword         : mulai dengan titik (.), huruf/angka/underscore saja,
+                       maksimal 16 karakter setelah titik (misal .UJI).
+  3. Nama Kategori   : teks nama kategori, tidak kosong.
+  4. Folder Drive ID : isi ID foldernya saja (bukan URL lengkap).
+  5. Aktif           : wajib bernilai TRUE (atau FALSE untuk menonaktifkan).
+  6. Catatan         : opsional.
+  (Pastikan tidak ada spasi di awal/akhir isi sel.)
+- Pengujian:
+  a. Setelah folder dibuat dan baris Sheets diisi, tunggu 5-6 menit agar
+     siklus sinkronisasi otomatis Sheets berjalan.
+  b. Kirim foto di grup dengan kode baru tersebut (misal .UJI tes dinamis).
+  c. Pastikan foto masuk ke folder baru di Drive dan mendapat konfirmasi.
+  d. Jika hanya untuk uji coba, ubah kolom Aktif baris uji menjadi FALSE
+     setelah selesai.
+
+
+4. BATASAN SISTEM SAAT INI
+- Jenis media   : Hanya memproses foto (JPG, PNG, WebP).
+- Tidak diproses: Video, dokumen, stiker, audio, dan foto view-once
+                  (sekali lihat).
+- Batas ukuran  : Maksimal 10 MiB per foto, 100 MiB per album.
+- Batas jumlah  : Maksimal 10 foto per album, 10 album aktif dalam antrean.
+- Album campur  : Album yang berisi video akan ditahan dan tidak diarsip.
+- Kunci arsip   : Album yang sudah selesai diarsip tidak dapat dipindahkan
+                  ulang hanya dengan membalas kode baru di grup WA.

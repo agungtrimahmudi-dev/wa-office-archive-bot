@@ -1,0 +1,26 @@
+node_modules/
+test/.scratch/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.*
+!.env.example
+credentials/
+sessions/
+auth_info*/
+__pycache__/
+*.pyc
+# Private passive WA spike: never version evidence, group JID, QR or auth.
+data/probe/
+whatsapp-session/
+*.probe.lock
+*.probe.lock.guard/
+pairing-qr.png
+# Runtime data: office Drive IDs, group JID, message IDs and real photos live here.
+data/
+# Agent checkpoint reports and plans stay local; they are not part of the project.
+.hermes/
+*.orig-bak
+.vscode/
+.idea/

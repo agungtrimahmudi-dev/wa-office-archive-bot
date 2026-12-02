@@ -1,0 +1,26 @@
+{
+  "root_folder_id": "ZYf1FNPuBT2HPTFjg_k5JYGhExdC505W",
+  "spreadsheet_id": "koaSGBgRw83B660OAw92eJwul7TfQ9vY",
+  "spreadsheet_url": "https://docs.google.com/spreadsheets/d/koaSGBgRw83B660OAw92eJwul7TfQ9vY/edit",
+  "allow_dynamic_folders": true,
+  "sheet_refresh_minutes": 5,
+  "category_folders": {
+    "HK": "g42YBZ-oQ0PF19llcokWNT77H3NLpxhz",
+    "VHTS": "Xk1HFC0Wz88kf-pBIUn1nOU6yD-MdS5X",
+    "SHPB": "5yjzm6s-ldVH6Oj01XDCbKnUCw3kY0AC",
+    "SHP": "C5Y6TrhbNGSrHf77ZOuUPJd3HLuX_Exx",
+    "HPB": "7k6FJoTTQFWH8EN0DAB_upec8olzF-iQ"
+  },
+  "notifications": {
+    "enabled": false,
+    "wait_minutes": 5,
+    "text": "Foto ini belum memiliki kode dokumentasi. Balas foto ini dengan kode kategori, contoh .SHP judul dokumentasi.",
+    "approved_by": "",
+    "approval_reference": ""
+  },
+  "success_ack": {
+    "enabled": false,
+    "approved_by": "",
+    "approval_reference": ""
+  }
+}
